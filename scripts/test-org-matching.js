@@ -80,8 +80,12 @@ test('each half of a c/o bill matches its own company', () => {
 
 console.log('\nutility suppliers');
 
-// These four bill by premises. The name on the bill is the landlord or a
-// previous tenant, so only the account-number table may choose the org.
+// These four bill by premises. Name matching runs for them like any other
+// supplier — a utility bill addressed to a connected company files to it.
+// isUtilitySupplier decides one narrower thing: the printed BILL TO text may
+// not move the bill to a DIFFERENT company, because on these bills that text
+// is usually the landlord's and the account-number table outranks it. It may
+// still correct the branch within the same company (see crossCheckVerbatim).
 test('the four premises-billed utilities are recognised', () => {
   for (const s of ['Tenaga Nasional Berhad', 'TENAGA NASIONAL BERHAD - WM 1-1',
                    'Pengurusan Air Selangor Sdn. Bhd.', 'Air Selangor',
