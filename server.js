@@ -1891,6 +1891,45 @@ async function alertXeroCreateFailure(error, { bill = {}, tenantId, accountId = 
   return code;
 }
 
+// A 5xx or a dropped connection on POST /Invoices can mean Xero applied the bill
+// anyway. Check before reporting failure: adopt an active match instead of
+// creating a duplicate, retry once only when Xero confirms there is no match,
+// and if the lookup itself fails, rethrow so the bill stays pending for a person.
+function isAmbiguousXeroWriteError(error) {
+  if (Number(error?.statusCode || 0) >= 500) return true;
+  return /timeout|timed out|aborted|fetch failed|ECONNRESET|ETIMEDOUT|socket/i.test(String(error?.message || ''));
+}
+
+async function postInvoiceOrAdoptExisting(payload, tenantId) {
+  const invoiceNumber = payload?.Invoices?.[0]?.InvoiceNumber;
+  const post = () => xeroApi('/Invoices', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }, tenantId);
+
+  try {
+    return await post();
+  } catch (error) {
+    if (!invoiceNumber || !isAmbiguousXeroWriteError(error)) throw error;
+
+    let matches;
+    try {
+      matches = await findBillsByInvoiceNumber(invoiceNumber, tenantId);
+    } catch (lookupError) {
+      console.error(`[xero] POST /Invoices ${invoiceNumber} failed (${error.message}) and the check-first lookup also failed; leaving pending:`, lookupError.message);
+      throw error;
+    }
+    const active = matches.find((invoice) => invoice?.InvoiceID && isActiveXeroBillStatus(invoice.Status));
+    if (active) {
+      console.warn(`[xero] POST /Invoices ${invoiceNumber} failed (${error.message}) but Xero already holds it as ${active.InvoiceID}; adopting it, not re-sending.`);
+      return { Invoices: [active] };
+    }
+    console.warn(`[xero] POST /Invoices ${invoiceNumber} failed (${error.message}); Xero has no such bill, retrying once.`);
+    return post();
+  }
+}
+
 async function createDraftBillInner({ bill, sourceFile, tenantId, accountId = null }) {
   if (!tenantId) {
     throw new Error('tenantId is required.');
@@ -2033,11 +2072,7 @@ async function createDraftBillInner({ bill, sourceFile, tenantId, accountId = nu
   let creationRetry = omitInvoiceNumberForArchivedMatch ? 'omitted-invoice-number-after-archived-match' : null;
   let createdPayload;
   try {
-    createdPayload = await xeroApi('/Invoices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payloadSentToXero)
-    }, tenantId);
+    createdPayload = await postInvoiceOrAdoptExisting(payloadSentToXero, tenantId);
   } catch (error) {
     if (!bill.invoiceNo || !isInvalidInvoiceModificationStatusError(error)) {
       throw error;
@@ -5618,6 +5653,18 @@ app.all(['/api/cron/check-bill-statuses', '/api/webhook/check-bill-statuses'], a
     // A ?tenantId= run only touches one org's bills, so it is never day-gated.
     const force = ['1', 'true', 'yes'].includes(String(req.query.force || '').toLowerCase())
       || Boolean(req.query.tenantId);
+    // Full daily scan starts at 03:00 MYT, clear of the midnight Xero congestion
+    // window (00:06–00:16 MYT, where most Xero 504s landed). A forced or
+    // single-tenant run is never held back.
+    const BILL_STATUS_SCAN_START_HOUR = 3;
+    if (!force && new Date().getHours() < BILL_STATUS_SCAN_START_HOUR) {
+      return res.json({
+        ok: true,
+        skippedRun: 'before-window',
+        startsAtHourMYT: BILL_STATUS_SCAN_START_HOUR,
+        message: `Bill status scan runs from ${BILL_STATUS_SCAN_START_HOUR}:00 MYT. Pass ?force=1 to run now.`
+      });
+    }
     const today = localDayKey();
     const runState = await loadBillStatusRunState();
     if (!force && runState.lastRunDay === today) {
