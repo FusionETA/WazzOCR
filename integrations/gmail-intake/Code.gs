@@ -54,7 +54,7 @@
  * heartbeat so WazzOCR's Settings card can say whether the pasted copy is
  * current. Keep identical to EXPECTED_SCRIPT_VERSION in lib/emailIntake.js.
  */
-var SCRIPT_VERSION = '2026-11-12b';
+var SCRIPT_VERSION = '2026-12-04';
 
 var CONFIG = {
   WAZZOCR_API_BASE: '__WAZZOCR_API_BASE__',   // e.g. https://wazzocr.fusioneta.com.my (no trailing slash)
@@ -304,8 +304,11 @@ function kindOf_(att) {
 
 /**
  * Names (lower case) of the pictures this email shows inside its own body:
- * MIME parts marked "inline", or whose Content-ID the HTML points to (cid:…).
- * These are the logos and icons of e-bill emails, not attachments.
+ * MIME parts marked "inline"; parts inside a multipart/related block (the
+ * HTML's own pictures — Gmail does not list these as attachments either);
+ * and parts the HTML points to by Content-ID (cid:…), Content-Location or
+ * file name (src=, background=, url(…)). These are the logos, icons and
+ * backgrounds of e-bill emails (e.g. TNB's bg.png), not attachments.
  */
 function inlineNames_(msg) {
   var names = {};
@@ -313,19 +316,36 @@ function inlineNames_(msg) {
   try { html = String(msg.getBody() || '').toLowerCase(); } catch (e) { html = ''; }
   var raw = '';
   try { raw = msg.getRawContent(); } catch (e) { return names; }
-  raw.split(/\r?\n--[^\r\n]*/).forEach(function (part) {
-    var end = part.search(/\r?\n\r?\n/);
-    if (end < 0) return;
-    var head = part.slice(0, end).replace(/\r?\n[ \t]+/g, ' ');   // unfold header lines
-    if (!/content-type:\s*image\//i.test(head)) return;
-    var nm = head.match(/(?:filename|name)\*?=\s*(?:utf-8'[^']*')?"?([^";\r\n]+)"?/i);
-    if (!nm) return;
-    var name = decodeURIComponent(nm[1].trim()).toLowerCase();
-    var disp = (head.match(/content-disposition:\s*([a-z]+)/i) || [])[1] || '';
-    var cid  = ((head.match(/content-id:\s*<?([^>\r\n]+)>?/i) || [])[1] || '').toLowerCase();
-    var shown = (cid && html.indexOf('cid:' + cid) >= 0) || html.indexOf('cid:' + name) >= 0;
-    if (disp.toLowerCase() === 'inline' || shown) names[name] = true;
-  });
+  raw = raw.replace(/\r?\n[ \t]+/g, ' ');   // unfold header lines
+
+  function scan(text, inRelated) {
+    text.split(/\r?\n--[^\r\n]*/).forEach(function (part) {
+      var end = part.search(/\r?\n\r?\n/);
+      if (end < 0) return;
+      var head = part.slice(0, end);
+      var nm = head.match(/(?:filename|name)\*?=\s*(?:utf-8'[^']*')?"?([^";\r\n]+)"?/i);
+      if (!nm) return;
+      var name = decodeURIComponent(nm[1].trim()).toLowerCase();
+      if (!/content-type:\s*image\//i.test(head) && !/\.(png|jpe?g|gif)$/.test(name)) return;
+      var disp = (head.match(/content-disposition:\s*([a-z]+)/i) || [])[1] || '';
+      var cid  = ((head.match(/content-id:\s*<?([^>\r\n]+)>?/i) || [])[1] || '').toLowerCase();
+      var loc  = ((head.match(/content-location:\s*"?([^"\r\n]+)"?/i) || [])[1] || '').trim().toLowerCase();
+      var esc  = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var shown = (cid && html.indexOf('cid:' + cid) >= 0) || html.indexOf('cid:' + name) >= 0 ||
+                  (loc && html.indexOf(loc) >= 0) ||
+                  new RegExp('(?:src|background)\\s*=\\s*["\']?(?:[^"\'\\s>]*/)?' + esc + '|url\\(\\s*["\']?(?:[^"\')]*/)?' + esc).test(html);
+      if (inRelated || disp.toLowerCase() === 'inline' || shown) names[name] = true;
+    });
+  }
+
+  scan(raw, false);
+  var rel = /content-type:\s*multipart\/related\s*;[^\r\n]*?boundary="?([^";\r\n]+)"?/gi, m;
+  while ((m = rel.exec(raw))) {
+    var start = raw.indexOf('\n--' + m[1], m.index);
+    if (start < 0) continue;
+    var stop = raw.indexOf('\n--' + m[1] + '--', start);
+    scan(raw.slice(start, stop > 0 ? stop : raw.length), true);
+  }
   return names;
 }
 

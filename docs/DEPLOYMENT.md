@@ -10,7 +10,25 @@ get the actual values from the project's local `.env`.
 
 ---
 
-## 0g. Latest update — Gmail script stays inside Google's daily Gmail quota
+## 0h. Latest update — Gmail script skips e-bill background pictures (TNB bg.png)
+
+Symptom: every TNB e-bill sent two files, the real PDF and `bg.png` (the
+email's background picture, ~34 KB), which failed as "No bill found". Gmail
+itself lists only the PDF as an attachment.
+
+Gmail script `2026-12-04` also treats a picture as part of the email's design
+when it sits inside a `multipart/related` block, or the HTML points to it by
+Content-Location or by file name (`src=`, `background=`, `url(…)`), not only by
+`cid:` or `inline`.
+
+No server migration. Steps:
+1. Pull `main` and restart the Node app (Settings then expects `2026-12-04`).
+2. Download the Gmail script from Settings, paste over the old one, Save. Keep
+   any local edits (e.g. `SOURCE_LABEL`, `PROCESSED_LABEL`).
+
+---
+
+## 0g. Gmail script stays inside Google's daily Gmail quota
 
 Symptom: every Apps Script run failed with **"Service invoked too many times for
 one day: gmail."** The script re-read every email of the last 3 days each minute
