@@ -141,6 +141,7 @@ async function addColumn(table, column, definition) {
   await addColumn('email_attachments', 'archive_id', 'BIGINT UNSIGNED NULL AFTER bill_index');
   // What was left out of an email (pictures inside it, other file types) and why.
   await addColumn('email_messages', 'ignored_files', 'VARCHAR(1024) NULL AFTER skip_reason');
+  await addColumn('email_messages', 'body_snippet', 'VARCHAR(2048) NULL AFTER ignored_files');
 
   console.log('Email channel tables ready: email_settings, email_messages, email_attachments, email_script_runs, drive_archive.');
   process.exit(0);

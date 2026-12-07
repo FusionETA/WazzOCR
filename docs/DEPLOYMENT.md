@@ -10,6 +10,25 @@ get the actual values from the project's local `.env`.
 
 ---
 
+## 0k. Latest update — unlock PDFs by the name in the e-bill greeting
+
+A Unifi bill for a company that is NOT a connected Xero org still failed
+("could not be opened") because the password prefix was built only from the
+connected org names. Unifi e-bills greet the registered name ("Hi ASCENT BLOOM
+SDN. BHD."), which is exactly the name the password uses. The Gmail script
+(`2026-12-07b`) now sends the first 2 KB of the email's plain-text body; the
+server reads the greeting from it and tries that prefix too (plus the Xero
+orgs). No AI is used — just qpdf on the server, as before.
+
+Steps:
+1. Run `node scripts/add-email-channel-tables.js` (adds `email_messages.body_snippet`).
+   The app tolerates the column being absent, so order vs. deploy is not critical.
+2. Pull `main` and restart the Node app (Settings then expects `2026-12-07b`).
+3. Download the Gmail script from Settings, paste over the old one, Save. Keep
+   local edits (`SOURCE_LABEL`, `PROCESSED_LABEL`).
+
+---
+
 ## 0j. Latest update — email channel reads PDF attachments only
 
 E-bill emails kept sending their own pictures (TNB's `bg.png` background) as

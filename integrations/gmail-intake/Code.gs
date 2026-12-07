@@ -53,7 +53,7 @@
  * heartbeat so WazzOCR's Settings card can say whether the pasted copy is
  * current. Keep identical to EXPECTED_SCRIPT_VERSION in lib/emailIntake.js.
  */
-var SCRIPT_VERSION = '2026-12-07';
+var SCRIPT_VERSION = '2026-12-07b';
 
 var CONFIG = {
   WAZZOCR_API_BASE: '__WAZZOCR_API_BASE__',   // e.g. https://wazzocr.fusioneta.com.my (no trailing slash)
@@ -136,6 +136,7 @@ function run_() {
           else msgFailed = true;
         }
       } else {
+        var bodyText = plainBody_(msg);
         sendable.forEach(function (att) {
           var key = 'att_' + msg.getId() + '_' + att.getSize() + '_' + (att.getName() || '');
           if (props.getProperty(key)) return;
@@ -145,6 +146,7 @@ function run_() {
               mimeType:   att.getContentType(),
               fileBase64: Utilities.base64Encode(att.getBytes()),
               ignored:    ignoredNote,
+              bodyText:   bodyText,
             }));
             // 200/202 = WazzOCR has it (queued, already received, or refused with a reason).
             if (r.code === 200 || r.code === 202) props.setProperty(key, String(Date.now()));
@@ -289,6 +291,16 @@ function isPdf_(att) {
 
 function names_(atts) {
   return atts.map(function (a) { return a.getName() || '(unnamed file)'; }).join(', ');
+}
+
+/**
+ * The start of the email's plain-text body. WazzOCR reads the greeting line
+ * (e.g. "Hi ASCENT BLOOM SDN. BHD.") to work out the password of a
+ * password-protected PDF — no AI, done on WazzOCR's server. Nothing else here
+ * uses it, and a quiet run never fetches it.
+ */
+function plainBody_(msg) {
+  try { return String(msg.getPlainBody() || '').slice(0, 2000); } catch (e) { return ''; }
 }
 
 /** The fields WazzOCR files every report under. */

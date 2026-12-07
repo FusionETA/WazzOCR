@@ -72,15 +72,32 @@ async function runUsage(accountId) {
 // again (a retry, or one call per attachment) without making duplicates.
 // ignoredFiles: what the Gmail script left out of this email and why (pictures
 // inside the email, file types other than PDF/JPG/PNG, …).
-async function upsertMessage(accountId, { gmailMessageId, fromName, fromEmail, subject, receivedAt, skipReason = null, ignoredFiles = null }) {
-  await db.execute(
-    `INSERT INTO email_messages (account_id, gmail_message_id, from_name, from_email, subject, received_at, skip_reason, ignored_files)
-     VALUES (?,?,?,?,?,?,?,?)
-     ON DUPLICATE KEY UPDATE skip_reason = COALESCE(VALUES(skip_reason), skip_reason),
-       ignored_files = COALESCE(VALUES(ignored_files), ignored_files)`,
-    [accountId, gmailMessageId, fromName || null, fromEmail || null, subject ? String(subject).slice(0, 512) : null,
-     receivedAt || null, skipReason, ignoredFiles ? String(ignoredFiles).slice(0, 1024) : null]
-  );
+async function upsertMessage(accountId, { gmailMessageId, fromName, fromEmail, subject, receivedAt, skipReason = null, ignoredFiles = null, bodySnippet = null }) {
+  const subj = subject ? String(subject).slice(0, 512) : null;
+  const ign = ignoredFiles ? String(ignoredFiles).slice(0, 1024) : null;
+  const body = bodySnippet ? String(bodySnippet).slice(0, 2048) : null;
+  try {
+    await db.execute(
+      `INSERT INTO email_messages (account_id, gmail_message_id, from_name, from_email, subject, received_at, skip_reason, ignored_files, body_snippet)
+       VALUES (?,?,?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE skip_reason = COALESCE(VALUES(skip_reason), skip_reason),
+         ignored_files = COALESCE(VALUES(ignored_files), ignored_files),
+         body_snippet = COALESCE(VALUES(body_snippet), body_snippet)`,
+      [accountId, gmailMessageId, fromName || null, fromEmail || null, subj, receivedAt || null, skipReason, ign, body]
+    );
+  } catch (err) {
+    // Tolerate running new code before the body_snippet migration: store the
+    // row without it, so email intake never fails on a missing column.
+    if (err && err.code === 'ER_BAD_FIELD_ERROR') {
+      await db.execute(
+        `INSERT INTO email_messages (account_id, gmail_message_id, from_name, from_email, subject, received_at, skip_reason, ignored_files)
+         VALUES (?,?,?,?,?,?,?,?)
+         ON DUPLICATE KEY UPDATE skip_reason = COALESCE(VALUES(skip_reason), skip_reason),
+           ignored_files = COALESCE(VALUES(ignored_files), ignored_files)`,
+        [accountId, gmailMessageId, fromName || null, fromEmail || null, subj, receivedAt || null, skipReason, ign]
+      );
+    } else throw err;
+  }
   return db.getOne('SELECT * FROM email_messages WHERE account_id = ? AND gmail_message_id = ?', [accountId, gmailMessageId]);
 }
 
