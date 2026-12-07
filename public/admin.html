@@ -12,7 +12,7 @@
 <body>
   <div class="topbar">
     <span class="brand"><img class="brand-logo" src="/assets/fusioneta-logo.png" alt="FusionETA"><span class="brand-divider"></span><span class="brand-name">WazzOCR</span> <span class="badge neutral" style="margin-left:.4rem;">Admin</span></span>
-    <div class="right"><button class="btn btn-ghost btn-sm" onclick="renderList()">Accounts</button><button class="btn btn-ghost btn-sm" onclick="renderTickets()">Tickets</button><span class="who" id="whoLabel"></span><button class="btn btn-ghost btn-sm" id="logoutBtn">Sign out</button></div>
+    <div class="right"><button class="btn btn-ghost btn-sm" onclick="renderList()">Accounts</button><button class="btn btn-ghost btn-sm" onclick="renderTickets()">Tickets</button><span class="who" id="whoLabel"></span><a class="btn btn-ghost btn-sm" id="billhubLink" href="#" hidden>Bills Hub</a><button class="btn btn-ghost btn-sm" id="logoutBtn">Sign out</button></div>
   </div>
   <div class="container" id="app"><div class="card">Loading…</div></div>
   <script>
@@ -25,6 +25,21 @@
     return data;
   }
   document.getElementById('logoutBtn').onclick = async () => { await fetch('/auth/logout',{method:'POST'}); location.href='/login.html'; };
+
+  // Bills Hub quick link, same as the customer account page: shown only when
+  // the server has a Bills Hub configured, and it is just a link (Bills Hub
+  // reads this session's cookie). Saves admins typing the URL by hand.
+  (async () => {
+    try {
+      const r = await fetch('/api/me/billhub-link');
+      if (!r.ok) return;
+      const { url } = await r.json();
+      if (!url) return;
+      const a = document.getElementById('billhubLink');
+      a.href = url;
+      a.hidden = false;
+    } catch { /* no Bills Hub configured; leave the button hidden */ }
+  })();
 
   async function guard() {
     try { const me = await api('GET','/auth/me');
