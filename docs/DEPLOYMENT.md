@@ -10,7 +10,25 @@ get the actual values from the project's local `.env`.
 
 ---
 
-## 0h. Latest update — Gmail script skips e-bill background pictures (TNB bg.png)
+## 0i. Latest update — password-protected PDFs (Unifi e-bills) are unlocked
+
+Symptom: every Unifi e-bill failed with a ticket ("The PDF specified is password
+protected"). Unifi locks the PDF with the first three letters of the registered
+name + "@" + the last four digits of the account number (e.g. `ayu@9909`).
+
+Emailed PDFs are now checked before the AI reads them; a locked one is unlocked
+by trying every Xero org name prefix × every 6+ digit number in the subject and
+file name (Unifi subjects carry "Account No: 7042409909"). The AI and the Xero
+attachment get the unlocked copy; the Drive copy stays as received. If nothing
+opens it, the email fails with a plain "password-protected" message, no ticket.
+
+Needs the `qpdf` binary (`apt install qpdf`; already on the production server).
+No migration, no Gmail script change. Failed Unifi emails can be retried with
+**Process again** on the Email tab.
+
+---
+
+## 0h. Gmail script skips e-bill background pictures (TNB bg.png)
 
 Symptom: every TNB e-bill sent two files, the real PDF and `bg.png` (the
 email's background picture, ~34 KB), which failed as "No bill found". Gmail
