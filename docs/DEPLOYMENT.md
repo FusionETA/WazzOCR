@@ -10,7 +10,23 @@ get the actual values from the project's local `.env`.
 
 ---
 
-## 0i. Latest update — password-protected PDFs (Unifi e-bills) are unlocked
+## 0j. Latest update — email channel reads PDF attachments only
+
+E-bill emails kept sending their own pictures (TNB's `bg.png` background) as
+attachments, each read as a "bill" and failed. The email channel now takes
+**PDF only**: the Gmail script (`2026-12-07`) sends only PDF attachments and
+lists everything else as "ignored (only PDF is accepted)"; the server refuses
+non-PDF files from the email channel too, so an older pasted script cannot
+send pictures either. WhatsApp is unchanged (photos still work there).
+
+No migration. Steps:
+1. Pull `main` and restart the Node app (Settings then expects `2026-12-07`).
+2. Download the Gmail script from Settings, paste over the old one, Save. Keep
+   local edits (e.g. `SOURCE_LABEL`, `PROCESSED_LABEL`).
+
+---
+
+## 0i. Password-protected PDFs (Unifi e-bills) are unlocked
 
 Symptom: every Unifi e-bill failed with a ticket ("The PDF specified is password
 protected"). Unifi locks the PDF with the first three letters of the registered

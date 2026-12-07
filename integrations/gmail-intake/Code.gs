@@ -2,14 +2,13 @@
  * WazzOCR — Gmail email channel
  * ---------------------------------------------------------------------------
  * Runs inside the account's own Gmail (e.g. ayuborneowazzocr@gmail.com) on a
- * time trigger. Every PDF, JPG or PNG *attachment* that arrives is sent to
- * WazzOCR, which reads it with the same AI as WhatsApp and creates the draft
- * bill in Xero.
+ * time trigger. Every PDF *attachment* that arrives is sent to WazzOCR, which
+ * reads it with the same AI as WhatsApp and creates the draft bill in Xero.
  *
- * ATTACHMENTS ONLY: pictures that are part of the email's own design (logos,
- * icons, QR codes the HTML shows inline) are never sent, and nor is any other
- * file type (ZIP, EXE, Word, …). What was ignored, and why, is reported with
- * the email so it shows in WazzOCR's Email tab. Results
+ * PDF ONLY: pictures (JPG, PNG, … — including the logos and backgrounds of
+ * e-bill emails, e.g. TNB's bg.png) and every other file type (ZIP, EXE,
+ * Word, …) are never sent. What was ignored, and why, is reported with the
+ * email so it shows in WazzOCR's Email tab. Results
  * show in WazzOCR → Email tab. Bills whose Xero organisation is unclear go to
  * Unmatched, and WazzOCR asks the WhatsApp number set in Settings → Email
  * channel to pick one.
@@ -54,7 +53,7 @@
  * heartbeat so WazzOCR's Settings card can say whether the pasted copy is
  * current. Keep identical to EXPECTED_SCRIPT_VERSION in lib/emailIntake.js.
  */
-var SCRIPT_VERSION = '2026-12-04';
+var SCRIPT_VERSION = '2026-12-07';
 
 var CONFIG = {
   WAZZOCR_API_BASE: '__WAZZOCR_API_BASE__',   // e.g. https://wazzocr.fusioneta.com.my (no trailing slash)
@@ -67,15 +66,10 @@ var CONFIG = {
   ERROR_LABEL:     'wazzocr-error',
 
   // The only files sent: extension -> content types Gmail may report for it.
-  // Anything else (zip, exe, docx, heic, …) is ignored for safety.
+  // Anything else (jpg, png, zip, exe, docx, …) is ignored.
   ALLOWED: {
     pdf:  ['application/pdf', 'application/octet-stream'],
-    jpg:  ['image/jpeg', 'image/jpg', 'image/pjpeg', 'application/octet-stream'],
-    jpeg: ['image/jpeg', 'image/jpg', 'image/pjpeg', 'application/octet-stream'],
-    png:  ['image/png', 'application/octet-stream'],
   },
-  // Pictures smaller than this are logos or icons, not a photo of a bill.
-  MIN_IMAGE_BYTES: 20 * 1024,
   // WazzOCR accepts requests up to 20 MB; base64 adds a third, so files above
   // this are reported as too large instead of being sent.
   MAX_BYTES: 14 * 1024 * 1024,
@@ -268,85 +262,29 @@ function pruneRecords_(props) {
 
 /**
  * The attachments to send, and what was left out and why. A file is sent only
- * when it is a real attachment (not a picture the email's HTML displays), its
- * extension AND content type are PDF, JPG or PNG, and it is not too large.
+ * when its extension AND content type say PDF and it is not too large.
  * @return {{send: GmailAttachment[], ignored: string[]}}
  */
 function pickAttachments_(msg) {
   var atts = msg.getAttachments({ includeInlineImages: false });
   var send = [], ignored = [];
-  var inline = null;   // worked out only if the email has a picture to judge
   atts.forEach(function (a) {
     var name = a.getName() || '(unnamed file)';
-    var kind = kindOf_(a);
     if (a.getSize() <= 0) return;
-    if (!kind) { ignored.push(name + ' (only PDF, JPG and PNG are accepted)'); return; }
+    if (!isPdf_(a)) { ignored.push(name + ' (only PDF is accepted)'); return; }
     if (a.getSize() > CONFIG.MAX_BYTES) { ignored.push(name + ' (over 14 MB)'); return; }
-    if (kind === 'image') {
-      if (inline === null) inline = inlineNames_(msg);
-      if (inline[name.toLowerCase()]) { ignored.push(name + ' (picture inside the email, not an attachment)'); return; }
-      if (a.getSize() < CONFIG.MIN_IMAGE_BYTES) { ignored.push(name + ' (too small to be a bill — logo or icon)'); return; }
-    }
     send.push(a);
   });
   return { send: send, ignored: ignored };
 }
 
-/** 'pdf' | 'image' when both the extension and the content type agree; else null. */
-function kindOf_(att) {
+/** True when both the extension and the content type say PDF. */
+function isPdf_(att) {
   var name = (att.getName() || '').toLowerCase();
   var ext  = name.indexOf('.') >= 0 ? name.split('.').pop() : '';
   var type = String(att.getContentType() || '').toLowerCase().split(';')[0].trim();
   var ok = CONFIG.ALLOWED[ext];
-  if (!ok || ok.indexOf(type) < 0) return null;
-  return ext === 'pdf' ? 'pdf' : 'image';
-}
-
-/**
- * Names (lower case) of the pictures this email shows inside its own body:
- * MIME parts marked "inline"; parts inside a multipart/related block (the
- * HTML's own pictures — Gmail does not list these as attachments either);
- * and parts the HTML points to by Content-ID (cid:…), Content-Location or
- * file name (src=, background=, url(…)). These are the logos, icons and
- * backgrounds of e-bill emails (e.g. TNB's bg.png), not attachments.
- */
-function inlineNames_(msg) {
-  var names = {};
-  var html = '';
-  try { html = String(msg.getBody() || '').toLowerCase(); } catch (e) { html = ''; }
-  var raw = '';
-  try { raw = msg.getRawContent(); } catch (e) { return names; }
-  raw = raw.replace(/\r?\n[ \t]+/g, ' ');   // unfold header lines
-
-  function scan(text, inRelated) {
-    text.split(/\r?\n--[^\r\n]*/).forEach(function (part) {
-      var end = part.search(/\r?\n\r?\n/);
-      if (end < 0) return;
-      var head = part.slice(0, end);
-      var nm = head.match(/(?:filename|name)\*?=\s*(?:utf-8'[^']*')?"?([^";\r\n]+)"?/i);
-      if (!nm) return;
-      var name = decodeURIComponent(nm[1].trim()).toLowerCase();
-      if (!/content-type:\s*image\//i.test(head) && !/\.(png|jpe?g|gif)$/.test(name)) return;
-      var disp = (head.match(/content-disposition:\s*([a-z]+)/i) || [])[1] || '';
-      var cid  = ((head.match(/content-id:\s*<?([^>\r\n]+)>?/i) || [])[1] || '').toLowerCase();
-      var loc  = ((head.match(/content-location:\s*"?([^"\r\n]+)"?/i) || [])[1] || '').trim().toLowerCase();
-      var esc  = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      var shown = (cid && html.indexOf('cid:' + cid) >= 0) || html.indexOf('cid:' + name) >= 0 ||
-                  (loc && html.indexOf(loc) >= 0) ||
-                  new RegExp('(?:src|background)\\s*=\\s*["\']?(?:[^"\'\\s>]*/)?' + esc + '|url\\(\\s*["\']?(?:[^"\')]*/)?' + esc).test(html);
-      if (inRelated || disp.toLowerCase() === 'inline' || shown) names[name] = true;
-    });
-  }
-
-  scan(raw, false);
-  var rel = /content-type:\s*multipart\/related\s*;[^\r\n]*?boundary="?([^";\r\n]+)"?/gi, m;
-  while ((m = rel.exec(raw))) {
-    var start = raw.indexOf('\n--' + m[1], m.index);
-    if (start < 0) continue;
-    var stop = raw.indexOf('\n--' + m[1] + '--', start);
-    scan(raw.slice(start, stop > 0 ? stop : raw.length), true);
-  }
-  return names;
+  return Boolean(ok && ok.indexOf(type) >= 0);
 }
 
 function names_(atts) {
