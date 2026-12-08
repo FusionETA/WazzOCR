@@ -771,7 +771,11 @@ const COMPANY_SUFFIX_TOKENS = [
   'corporation', 'corp',
   'incorporated', 'inc',
   'gmbh',
-  'company'
+  'company',
+  // Malaysian shorthand for Sdn Bhd. Without it "Ayu Borneo management S/B"
+  // kept "s/b" in its core, failed the spelled-out-branch check (40) and the
+  // verbatim cross-check moved the bill to the parent company (88).
+  's/b'
 ];
 
 // Words that introduce a "care of" / forwarding party — anything after these
