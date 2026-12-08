@@ -22,6 +22,11 @@
  * under WazzOCR Bills / <month> / <result>. WazzOCR keeps each file until this
  * script collects it, a few per run. Needs Drive permission: run `setup` once.
  *
+ * NO PDF: an email that arrives with nothing to read (e.g. a TNB e-bill with
+ * only its bg.png) gets the CONFIG.NO_PDF_LABEL label and a row in the
+ * "WazzOCR - Emails without PDF" Google Sheet (in DRIVE_ROOT) for follow-up.
+ * Needs Sheets permission: run `setup` again after updating this script.
+ *
  * ANYONE can email the mailbox — there is no sender list. Emails with nothing
  * to send are still reported, so they show in the Email tab as "nothing to bill".
  *
@@ -53,7 +58,7 @@
  * heartbeat so WazzOCR's Settings card can say whether the pasted copy is
  * current. Keep identical to EXPECTED_SCRIPT_VERSION in lib/emailIntake.js.
  */
-var SCRIPT_VERSION = '2026-12-07b';
+var SCRIPT_VERSION = '2026-12-08';
 
 var CONFIG = {
   WAZZOCR_API_BASE: '__WAZZOCR_API_BASE__',   // e.g. https://wazzocr.fusioneta.com.my (no trailing slash)
@@ -64,6 +69,10 @@ var CONFIG = {
   SOURCE_LABEL:    '',
   PROCESSED_LABEL: 'wazzocr-processed',
   ERROR_LABEL:     'wazzocr-error',
+  // An email that arrived with no PDF to read (e.g. a TNB e-bill sent with only
+  // its bg.png): labelled and logged to a Google Sheet for follow-up.
+  NO_PDF_LABEL:    'WazzOCR-no-pdf',
+  NO_PDF_SHEET:    'WazzOCR - Emails without PDF',
 
   // The only files sent: extension -> content types Gmail may report for it.
   // Anything else (jpg, png, zip, exe, docx, …) is ignored.
@@ -132,8 +141,11 @@ function run_() {
         if (!props.getProperty(mkey)) {
           var reason = ignoredNote ? 'Nothing to process. ' + ignoredNote + '.' : 'No attachment.';
           var r0 = post_('/api/email/intake', meta_(msg, { skipped: true, reason: reason }));
-          if (r0.code === 200) props.setProperty(mkey, String(Date.now()));
-          else msgFailed = true;
+          if (r0.code === 200) {
+            props.setProperty(mkey, String(Date.now()));
+            // Once per email: a follow-up never stops intake if it fails.
+            try { logNoPdf_(msg, reason); } catch (err) { Logger.log('No-PDF follow-up failed: %s', err); }
+          } else msgFailed = true;
         }
       } else {
         var bodyText = plainBody_(msg);
@@ -389,6 +401,7 @@ function resetProcessed() {
 function setup() {
   ensureLabels_();
   DriveApp.getRootFolder();              // asks for Drive permission (bill archive)
+  Logger.log('No-PDF follow-up sheet: %s', noPdfSheet_().getParent().getUrl());   // asks for Sheets permission
   var hb = heartbeat_();
   Logger.log(hb ? 'Connected to WazzOCR. Now run installTrigger.'
                 : 'Labels ready, but WazzOCR did not answer — check WAZZOCR_API_BASE and WAZZOCR_API_KEY.');
@@ -397,13 +410,56 @@ function setup() {
 /** Make sure the labels exist; returns { processed, errored }. */
 function ensureLabels_() {
   var out = {};
-  [CONFIG.SOURCE_LABEL, CONFIG.PROCESSED_LABEL, CONFIG.ERROR_LABEL].forEach(function (n) {
+  [CONFIG.SOURCE_LABEL, CONFIG.PROCESSED_LABEL, CONFIG.ERROR_LABEL, CONFIG.NO_PDF_LABEL].forEach(function (n) {
     if (!n) return;
     var l = GmailApp.getUserLabelByName(n) || GmailApp.createLabel(n);
     if (n === CONFIG.PROCESSED_LABEL) out.processed = l;
     if (n === CONFIG.ERROR_LABEL) out.errored = l;
+    if (n === CONFIG.NO_PDF_LABEL) out.noPdf = l;
   });
   return out;
+}
+
+/**
+ * An email with no PDF to read: label it CONFIG.NO_PDF_LABEL and add a row to
+ * the follow-up sheet, so someone can get the bill another way (e.g. download
+ * it from myTNB) and record what they did.
+ */
+function logNoPdf_(msg, reason) {
+  var thread = msg.getThread();
+  thread.addLabel(ensureLabels_().noPdf);
+  var account = (String(msg.getSubject() || '').match(/\d{6,}/) || [''])[0];
+  var link = 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(Session.getEffectiveUser().getEmail())
+           + '#all/' + thread.getId();
+  noPdfSheet_().appendRow([
+    msg.getDate(), msg.getFrom(), msg.getSubject(), account, reason,
+    '=HYPERLINK("' + link + '","Open email")', 'Open', '', '',
+  ]);
+}
+
+/**
+ * The follow-up sheet (first tab), created once in DRIVE_ROOT and found again by
+ * the id kept in Script Properties. Status is a dropdown: Open / Done.
+ */
+function noPdfSheet_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('noPdfSheetId');
+  if (id) {
+    try { if (!DriveApp.getFileById(id).isTrashed()) return SpreadsheetApp.openById(id).getSheets()[0]; }
+    catch (e) { /* deleted or no access: make a new one */ }
+  }
+  var ss = SpreadsheetApp.create(CONFIG.NO_PDF_SHEET);
+  var sh = ss.getSheets()[0];
+  sh.setName('Emails without PDF');
+  sh.appendRow(['Received', 'From', 'Subject', 'Account no.', 'What arrived', 'Email', 'Status', 'Action taken', 'Updated by']);
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, 9).setFontWeight('bold');
+  sh.getRange('G2:G').setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(['Open', 'Done'], true).build());
+  props.setProperty('noPdfSheetId', ss.getId());
+  try { DriveApp.getFileById(ss.getId()).moveTo(folderPath_([CONFIG.DRIVE_ROOT])); }
+  catch (e) { Logger.log('Sheet left in My Drive: %s', e); }
+  return sh;
 }
 
 /** Check the mailbox every minute (the fastest Apps Script allows). Run once. */

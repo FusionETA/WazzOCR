@@ -10,7 +10,26 @@ get the actual values from the project's local `.env`.
 
 ---
 
-## 0k. Latest update — unlock PDFs by the name in the e-bill greeting
+## 0l. Latest update — emails without a PDF get a label and a follow-up sheet
+
+TNB sometimes sends the e-bill email without its PDF (only bg.png). The Gmail
+script (`2026-12-08`) now labels such an email `WazzOCR-no-pdf` and adds a row
+to the Google Sheet "WazzOCR - Emails without PDF" (created once in the
+mailbox's Drive, under WazzOCR Bills): received, from, subject, account no.,
+what arrived, a link to the email, Status (Open/Done), Action taken, Updated by.
+Logged once per email; never blocks intake. No AI, no server change beyond the
+expected script version.
+
+Steps:
+1. Pull `main` and restart the Node app (Settings then expects `2026-12-08`).
+2. Download the Gmail script from Settings, paste over the old one, keep local
+   edits (`SOURCE_LABEL`, `PROCESSED_LABEL`), Save.
+3. Run `setup` once: the script now needs Google Sheets permission. Until it is
+   granted, the minute trigger fails with "authorisation required".
+
+---
+
+## 0k. Unlock PDFs by the name in the e-bill greeting
 
 A Unifi bill for a company that is NOT a connected Xero org still failed
 ("could not be opened") because the password prefix was built only from the
