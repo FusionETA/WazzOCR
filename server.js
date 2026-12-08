@@ -1029,6 +1029,26 @@ function isCareOfPayer(verbatim, tenantName) {
   return !!payer && scoreMatch(payer, tenantName).score >= MATCH_ACCEPT_THRESHOLD;
 }
 
+// True when the AI's pick is a branch org ("Ayu Borneo (Management) Sdn Bhd")
+// and the verbatim Bill To names that same branch — as a bracket tag or in
+// plain words ("Ayu Borneo management S/B", "Ayu Borneo Sri Petaling").
+// The verbatim cross-check must not overrule such a pick: its only evidence
+// is that the parent's name is a prefix of the verbatim, which is true of
+// every branch in the group. Invoice 122591 went to the parent this way.
+function verbatimNamesBranchOf(verbatim, tenantName) {
+  const tag = branchTagOf(tenantName);
+  if (!tag) return false;
+  const vTag = branchTagOf(verbatim);
+  if (vTag) return branchTagsEqual(vTag, tag);   // verbatim names a branch itself: must agree
+  const vCore = normalizeCompanyCore(verbatim);
+  const tCore = normalizeCompanyCore(tenantName);
+  if (!tCore || !vCore.startsWith(tCore + ' ')) return false;
+  const extra = vCore.slice(tCore.length).trim();
+  if ((' ' + extra + ' ').includes(' ' + tag + ' ')) return true;
+  const compactTag = tag.replace(/\s+/g, '');
+  return compactTag.length >= 2 && !/\s/.test(tag) && initialsOf(extra).startsWith(compactTag);
+}
+
 function matchTenantByName(billedTo, tenants) {
   if (!billedTo || !Array.isArray(tenants) || !tenants.length) return null;
   const normBill = normalizeName(billedTo);
@@ -3794,6 +3814,9 @@ async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp
       } else if (verbatimMatch.tenantId !== matchedTenant.tenantId
                  && isCareOfPayer(bill.billedToVerbatim, matchedTenant.tenantName)) {
         console.log(`[match] c/o payer copy kept: ${matchedTenant.tenantName} (verbatim alone would say ${verbatimMatch.tenantName})`);
+      } else if (verbatimMatch.tenantId !== matchedTenant.tenantId
+                 && verbatimNamesBranchOf(bill.billedToVerbatim, matchedTenant.tenantName)) {
+        console.log(`[match] AI branch pick kept: ${matchedTenant.tenantName} — verbatim names that branch (cross-check alone would say ${verbatimMatch.tenantName})`);
       } else if (verbatimMatch.tenantId !== matchedTenant.tenantId) {
         const aiScore = scoreMatch(bill.billedToVerbatim, matchedTenant.tenantName).score;
         const verbScore = scoreMatch(bill.billedToVerbatim, verbatimMatch.tenantName).score;
