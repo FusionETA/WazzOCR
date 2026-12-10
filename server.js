@@ -4583,6 +4583,7 @@ function formatLateOutcome(payload, typeLabel = 'file') {
 
   lines.push(`Supplier: ${bill.supplier || 'Unknown'}`);
   lines.push(`Invoice No: ${bill.invoiceNo || '-'}`);
+  lines.push(`Date: ${bill.date || '-'}`);
   lines.push(`Currency: ${bill.currency || 'MYR'}`);
   lines.push(`*Total: ${formatMoney(bill.total)}*`);
 
