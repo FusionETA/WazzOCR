@@ -557,6 +557,7 @@ function format_bridge_outcome(array $result): string
             $lines[] = "Supplier: " . ($bill['supplier'] ?? 'Unknown');
             $lines[] = "Bill To: " . ($bill['billedTo'] ?? '-');
             $lines[] = "Invoice No: " . ($bill['invoiceNo'] ?? '-');
+            $lines[] = "Date: " . ($bill['date'] ?? '-');
             $lines[] = "Tax: " . format_money_value($bill['tax'] ?? 0);
             $lines[] = "*Total: " . format_money_value($bill['total'] ?? 0) . "*";
             if ($status === 'created' && is_array($xero) && !empty($xero['invoiceId'])) {
