@@ -4144,6 +4144,45 @@ app.use((req, res, next) => {
   next();
 });
 
+// ── Legacy /api/* lockdown ──────────────────────────────────────────────────
+// These routes predate accounts and had no auth at all: on 2026-12-10 an
+// outside IP pulled GET /api/bills (every tenant's bills) and rewrote the
+// global AI settings anonymously. Each one is now gated by who legitimately
+// calls it:
+//   internal  — only same-host callers (webhook.php → 127.0.0.1:3001). nginx
+//               always sets X-Real-IP, so a loopback socket WITHOUT it never
+//               came through the public site.
+//   admin     — signed-in super admin (or internal).
+//   signed-in — any signed-in user (or internal).
+// Left public on purpose: /api/auth/xero + /api/xero/callback (Xero sign-in,
+// state-checked) and /api/ext/process-pdf (checks its own API key).
+const _lockdownMw = require('./auth/middleware');
+function isInternalCall(req) {
+  const ip = req.socket?.remoteAddress || '';
+  const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  return loopback && !req.headers['x-real-ip'] && !req.headers['x-forwarded-for'];
+}
+const LOCKDOWN_RULES = [
+  { level: 'internal', test: /^\/api\/whatsapp\// },
+  { level: 'admin', test: /^\/api\/(bills|pending-bills)(\/|$)/ },
+  { level: 'admin', test: /^\/api\/xero\/(create-bill|connect|tenants)$/ },
+  { level: 'admin', test: /^\/api\/ai\/(settings|analyze-bill)$/ },
+  { level: 'signed-in', test: /^\/api\/ai\/config$/ },
+  { level: 'signed-in', test: /^\/api\/xero\/(status|accounts|tax-rates)$/ },
+];
+app.use((req, res, next) => {
+  const rule = LOCKDOWN_RULES.find((r) => r.test.test(req.path));
+  if (!rule || req.method === 'OPTIONS' || isInternalCall(req)) return next();
+  if (rule.level === 'internal') return res.status(404).send('Not found');
+  _lockdownMw.attachUser(req, res, () => {
+    if (!req.user) return res.status(401).json({ error: 'Not authenticated.' });
+    if (rule.level === 'admin' && !req.user.is_super_admin) {
+      return res.status(403).json({ error: 'Admin access required.' });
+    }
+    next();
+  });
+});
+
 // index:false so "/" falls through to the role-based root handler below
 // (instead of auto-serving the legacy index.html).
 app.use(express.static(path.join(APP_ROOT, 'public'), { index: false }));
