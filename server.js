@@ -3872,12 +3872,13 @@ async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp
       console.log(`[match] AI exact-name hit → ${matchedTenant.tenantName}`);
     }
   }
-  // For the four utilities the account-number mapping decides, full stop.
-  const nameMatchAllowed = !isUtilitySupplier(bill.supplier);
-  if (!nameMatchAllowed && !matchedTenant) {
-    console.log(`[match] ${bill.supplier} bills by premises — name matching skipped, so this goes to a human unless the account number matched.`);
-  }
-  if (!matchedTenant && nameMatchAllowed) {
+  // For the four utilities, billedTo has already been decided by the rules in
+  // the utilities prompt block: the account-number table first, the printed
+  // company name only when the table has no row. So name matching runs for
+  // them too — tidying up the spelling of that answer is fine. What the
+  // printed text may NOT do is move the bill to a different company; that is
+  // crossCheckVerbatim's rule, not a gate here.
+  if (!matchedTenant) {
     matchedTenant = matchTenantByName(bill.billedTo, connections);
     if (matchedTenant) {
       console.log(`[match] fuzzy fallback hit → ${matchedTenant.tenantName}`);
@@ -4376,8 +4377,10 @@ app.post('/api/whatsapp/analyze-ocr', async (req, res) => {
         (c) => String(c.tenantName || '').trim().toLowerCase() === target
       ) || null;
     }
-    const nameMatchAllowed = !isUtilitySupplier(bill.supplier);
-    if (!matchedTenant && nameMatchAllowed) {
+    // See processBillForChat: name matching runs for the four utilities too,
+    // and crossCheckVerbatim is what stops the printed text moving the bill to
+    // a different company.
+    if (!matchedTenant) {
       matchedTenant = matchTenantByName(bill.billedTo, connections);
     }
     const verbatimCheck = crossCheckVerbatim({
