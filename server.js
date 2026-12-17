@@ -1049,6 +1049,89 @@ function verbatimNamesBranchOf(verbatim, tenantName) {
   return compactTag.length >= 2 && !/\s/.test(tag) && initialsOf(extra).startsWith(compactTag);
 }
 
+// A BILL TO block is the company name and, under it, the postal address. Only
+// the name may decide the organisation — the address is where a branch gets
+// invented. Returns the leading name part, stopping at the first segment that
+// reads as an address.
+//
+// A utility letter printed the plain company name above an address in a
+// district that shares its name with one of the connected branches. Scored
+// whole, that block matches nothing at all — the address noise sinks it below
+// the threshold — so the cross-check had nothing to say and the branch the AI
+// read off the address went through. Scored as the name alone it matches the
+// company the letter actually names.
+const ADDRESS_START = /^(no\.?|lot|unit|blok|block|tingkat|level|jalan|jln|lorong|lrg|taman|tmn|persiaran|psn|bandar|kampung|kg|wisma|menara|plaza|bangunan|pt|ptd)\b/i;
+const ADDRESS_INSIDE = /\b(\d{5}|jalan|jln|lorong|taman|persiaran|bandar)\b/i;
+
+function looksLikeAddress(segment) {
+  const t = segment.trim();
+  if (!t) return true;
+  return ADDRESS_START.test(t) || ADDRESS_INSIDE.test(t);
+}
+
+function billedToName(verbatim) {
+  const raw = String(verbatim || '').trim();
+  if (!raw) return '';
+  const segments = raw.split(/\r?\n|,/).map((x) => x.trim()).filter(Boolean);
+  const kept = [];
+  for (const segment of segments) {
+    if (looksLikeAddress(segment)) break;
+    kept.push(segment);
+  }
+  // Every segment looked like an address: fall back to the whole text rather
+  // than hand the matcher an empty string.
+  return kept.length ? kept.join(' ') : raw;
+}
+
+// The printed BILL TO text, cross-checked against the org the AI chose.
+//
+// The AI picks from the org list by name recognition and can confuse orgs that
+// share a prefix ("EM J Design & Build" vs "EMJ Renovation"), so the verbatim
+// text re-scores both candidates and wins when it points clearly elsewhere.
+//
+// On a utility bill the printed name is usually the landlord's or masked, and
+// where it does name one of ours the account-number mapping outranks it — so
+// there it may NOT move the bill to a different company. It may still correct
+// the BRANCH within the same company: a branch the printed name does not name
+// came from the address, not from the bill — see billedToName above.
+//
+// Returns { tenant, reason }; reason is for the log, null when nothing moved.
+function crossCheckVerbatim({ verbatim, supplier, matchedTenant, connections }) {
+  const keep = (reason = null) => ({ tenant: matchedTenant, reason });
+  if (!verbatim || !connections || !connections.length) return keep();
+
+  const nameText = billedToName(verbatim);
+  const verbatimMatch = matchTenantByName(nameText, connections);
+  if (!verbatimMatch) return keep();
+
+  const utility = isUtilitySupplier(supplier);
+
+  if (!matchedTenant) {
+    // A verbatim-only hit on a utility bill is the landlord trap.
+    if (utility) {
+      return keep(`verbatim names ${verbatimMatch.tenantName}, but ${supplier} bills by premises — left for a human`);
+    }
+    return { tenant: verbatimMatch, reason: `verbatim-only hit → ${verbatimMatch.tenantName}` };
+  }
+  if (verbatimMatch.tenantId === matchedTenant.tenantId) return keep();
+
+  if (isCareOfPayer(verbatim, matchedTenant.tenantName)) {
+    return keep(`c/o payer copy kept: ${matchedTenant.tenantName} (verbatim alone would say ${verbatimMatch.tenantName})`);
+  }
+  if (verbatimNamesBranchOf(nameText, matchedTenant.tenantName)) {
+    return keep(`AI branch pick kept: ${matchedTenant.tenantName} — verbatim names that branch (cross-check alone would say ${verbatimMatch.tenantName})`);
+  }
+  if (utility && normalizeCompanyCore(verbatimMatch.tenantName) !== normalizeCompanyCore(matchedTenant.tenantName)) {
+    return keep(`${supplier}: printed name points at ${verbatimMatch.tenantName}, a different company — kept ${matchedTenant.tenantName} (the account mapping decides)`);
+  }
+  const aiScore = scoreMatch(nameText, matchedTenant.tenantName).score;
+  const verbScore = scoreMatch(nameText, verbatimMatch.tenantName).score;
+  if (verbScore > aiScore + 10) {
+    return { tenant: verbatimMatch, reason: `verbatim override: ${matchedTenant.tenantName} (${aiScore}) → ${verbatimMatch.tenantName} (${verbScore})` };
+  }
+  return keep();
+}
+
 function matchTenantByName(billedTo, tenants) {
   if (!billedTo || !Array.isArray(tenants) || !tenants.length) return null;
   const normBill = normalizeName(billedTo);
@@ -3800,33 +3883,16 @@ async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp
       console.log(`[match] fuzzy fallback hit → ${matchedTenant.tenantName}`);
     }
   }
-  // Cross-check: the AI picks from the org list by name recognition, but may
-  // confuse orgs sharing a prefix (e.g. "EM J Design & Build" vs "EMJ Renovation").
-  // The verbatim invoice text is more reliable — re-score both candidates
-  // against it and override if verbatim clearly points elsewhere.
-  if (bill.billedToVerbatim && connections.length && nameMatchAllowed) {
-    const verbatimMatch = matchTenantByName(bill.billedToVerbatim, connections);
-    if (verbatimMatch) {
-      if (!matchedTenant) {
-        matchedTenant = verbatimMatch;
-        bill.billedTo = verbatimMatch.tenantName;
-        console.log(`[match] verbatim-only hit → ${verbatimMatch.tenantName}`);
-      } else if (verbatimMatch.tenantId !== matchedTenant.tenantId
-                 && isCareOfPayer(bill.billedToVerbatim, matchedTenant.tenantName)) {
-        console.log(`[match] c/o payer copy kept: ${matchedTenant.tenantName} (verbatim alone would say ${verbatimMatch.tenantName})`);
-      } else if (verbatimMatch.tenantId !== matchedTenant.tenantId
-                 && verbatimNamesBranchOf(bill.billedToVerbatim, matchedTenant.tenantName)) {
-        console.log(`[match] AI branch pick kept: ${matchedTenant.tenantName} — verbatim names that branch (cross-check alone would say ${verbatimMatch.tenantName})`);
-      } else if (verbatimMatch.tenantId !== matchedTenant.tenantId) {
-        const aiScore = scoreMatch(bill.billedToVerbatim, matchedTenant.tenantName).score;
-        const verbScore = scoreMatch(bill.billedToVerbatim, verbatimMatch.tenantName).score;
-        if (verbScore > aiScore + 10) {
-          console.log(`[match] verbatim override: ${matchedTenant.tenantName} (${aiScore}) → ${verbatimMatch.tenantName} (${verbScore})`);
-          matchedTenant = verbatimMatch;
-          bill.billedTo = verbatimMatch.tenantName;
-        }
-      }
-    }
+  const verbatimCheck = crossCheckVerbatim({
+    verbatim: bill.billedToVerbatim,
+    supplier: bill.supplier,
+    matchedTenant,
+    connections
+  });
+  if (verbatimCheck.reason) console.log(`[match] ${verbatimCheck.reason}`);
+  if (verbatimCheck.tenant !== matchedTenant) {
+    matchedTenant = verbatimCheck.tenant;
+    bill.billedTo = matchedTenant.tenantName;
   }
   // The register decided, so the name matching above was only ever a
   // fallback. Applied here rather than earlier so its reasoning still shows
@@ -4314,24 +4380,16 @@ app.post('/api/whatsapp/analyze-ocr', async (req, res) => {
     if (!matchedTenant && nameMatchAllowed) {
       matchedTenant = matchTenantByName(bill.billedTo, connections);
     }
-    if (bill.billedToVerbatim && connections.length && nameMatchAllowed) {
-      const verbatimMatch = matchTenantByName(bill.billedToVerbatim, connections);
-      if (verbatimMatch) {
-        if (!matchedTenant) {
-          matchedTenant = verbatimMatch;
-          bill.billedTo = verbatimMatch.tenantName;
-        } else if (verbatimMatch.tenantId !== matchedTenant.tenantId
-                   && isCareOfPayer(bill.billedToVerbatim, matchedTenant.tenantName)) {
-          // c/o payer copy - keep it (see careOfParty).
-        } else if (verbatimMatch.tenantId !== matchedTenant.tenantId) {
-          const aiScore = scoreMatch(bill.billedToVerbatim, matchedTenant.tenantName).score;
-          const verbScore = scoreMatch(bill.billedToVerbatim, verbatimMatch.tenantName).score;
-          if (verbScore > aiScore + 10) {
-            matchedTenant = verbatimMatch;
-            bill.billedTo = verbatimMatch.tenantName;
-          }
-        }
-      }
+    const verbatimCheck = crossCheckVerbatim({
+      verbatim: bill.billedToVerbatim,
+      supplier: bill.supplier,
+      matchedTenant,
+      connections
+    });
+    if (verbatimCheck.reason) console.log(`[match] ${verbatimCheck.reason}`);
+    if (verbatimCheck.tenant !== matchedTenant) {
+      matchedTenant = verbatimCheck.tenant;
+      bill.billedTo = matchedTenant.tenantName;
     }
     const candidatesList = connections.map((c) => ({
       tenantId: c.tenantId,
@@ -6067,7 +6125,7 @@ require('./lib/emailIntake').mount(app, {
 
 // Exported so tests and scripts can drive the pipeline (e.g. extraction only,
 // without creating anything in Xero) without starting a server.
-module.exports = { app, analyzeFileToBills, processBillForChat, xeroAccountCtx, matchTenantByName, scoreMatch, isUtilitySupplier, careOfParty, isCareOfPayer };
+module.exports = { app, analyzeFileToBills, processBillForChat, xeroAccountCtx, matchTenantByName, scoreMatch, isUtilitySupplier, careOfParty, isCareOfPayer, crossCheckVerbatim, billedToName };
 
 // Listen only when run directly — `node server.js` behaves exactly as before.
 if (require.main === module) {
