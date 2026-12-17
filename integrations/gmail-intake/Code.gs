@@ -22,9 +22,9 @@
  * under WazzOCR Bills / <month> / <result>. WazzOCR keeps each file until this
  * script collects it, a few per run. Needs Drive permission: run `setup` once.
  *
- * NO PDF: an email that arrives with nothing to read (e.g. a TNB e-bill with
- * only its bg.png) gets the CONFIG.NO_PDF_LABEL label and a row in the
- * "WazzOCR - Emails without PDF" Google Sheet (in DRIVE_ROOT) for follow-up.
+ * NO PDF: an email that arrives with a file but nothing readable in it (e.g. a
+ * TNB e-bill with only its bg.png) gets a row in the "WazzOCR - Emails without
+ * PDF" Google Sheet (in DRIVE_ROOT) for follow-up. No Gmail label is added.
  * Needs Sheets permission: run `setup` again after updating this script.
  *
  * ANYONE can email the mailbox — there is no sender list. Emails with nothing
@@ -58,7 +58,7 @@
  * heartbeat so WazzOCR's Settings card can say whether the pasted copy is
  * current. Keep identical to EXPECTED_SCRIPT_VERSION in lib/emailIntake.js.
  */
-var SCRIPT_VERSION = '2026-12-08';
+var SCRIPT_VERSION = '2026-12-17';
 
 var CONFIG = {
   WAZZOCR_API_BASE: '__WAZZOCR_API_BASE__',   // e.g. https://wazzocr.fusioneta.com.my (no trailing slash)
@@ -70,8 +70,8 @@ var CONFIG = {
   PROCESSED_LABEL: 'wazzocr-processed',
   ERROR_LABEL:     'wazzocr-error',
   // An email that arrived with no PDF to read (e.g. a TNB e-bill sent with only
-  // its bg.png): labelled and logged to a Google Sheet for follow-up.
-  NO_PDF_LABEL:    'WazzOCR-no-pdf',
+  // its bg.png): logged to a Google Sheet for follow-up. No Gmail label — see
+  // the labelling note in the thread loop.
   NO_PDF_SHEET:    'WazzOCR - Emails without PDF',
 
   // The only files sent: extension -> content types Gmail may report for it.
@@ -126,7 +126,7 @@ function run_() {
   var runFailed = false;
   var labels = null;                     // fetched only when a thread needs labelling
   threads.forEach(function (thread) {
-    var anyFailed = false, anyNew = false;
+    var anyFailed = false, anyNew = false, anySent = false;
     thread.getMessages().forEach(function (msg) {
       var doneKey = 'done_' + msg.getId();
       if (props.getProperty(doneKey)) return;          // handled on an earlier run
@@ -161,7 +161,7 @@ function run_() {
               bodyText:   bodyText,
             }));
             // 200/202 = WazzOCR has it (queued, already received, or refused with a reason).
-            if (r.code === 200 || r.code === 202) props.setProperty(key, String(Date.now()));
+            if (r.code === 200 || r.code === 202) { props.setProperty(key, String(Date.now())); anySent = true; }
             else { msgFailed = true; Logger.log('"%s" → HTTP %s %s', att.getName(), r.code, r.raw.slice(0, 200)); }
           } catch (err) {
             msgFailed = true;
@@ -173,8 +173,13 @@ function run_() {
       else props.setProperty(doneKey, String(Date.now()));
     });
 
-    // Labels only change when something new was handled in this thread.
+    // Labels only change when something new was handled in this thread, and
+    // only when a file was actually taken from it. A thread WazzOCR looked at
+    // and had nothing to bill is left exactly as it was found: labelling those
+    // put WazzOCR's name on people's own mail, which is what it reads as to
+    // whoever is looking at the mailbox. The Email tab still records it.
     if (!anyNew) return;
+    if (!anyFailed && !anySent) return;
     if (!labels) labels = ensureLabels_();
     if (anyFailed) {
       runFailed = true;
@@ -250,13 +255,20 @@ function folderPath_(names) {
 }
 
 /**
- * No has:attachment term on purpose: an email with nothing to send still shows
- * in WazzOCR's Email tab, saying why. A later reply in a processed thread is still picked
- * up, because the per-message records — not the label — decide what was sent.
+ * Only threads that carry a file. An email with no attachment at all has no bill
+ * in it — a notification, a reply, an internal note — and picking those up put
+ * WazzOCR's labels on mail that had nothing to do with it.
+ *
+ * This does NOT lose the follow-up case the no-PDF sheet exists for: an e-bill
+ * that arrives with only its logo attached still matches has:attachment, is
+ * still read, and is still logged for someone to chase.
+ *
+ * A later reply in a processed thread is still picked up, because the
+ * per-message records — not the label — decide what was already sent.
  */
 function searchQuery_(since) {
   var scope = CONFIG.SOURCE_LABEL ? 'label:' + CONFIG.SOURCE_LABEL : 'in:inbox';
-  return scope + (since ? ' after:' + since : ' newer_than:' + CONFIG.SCAN_DAYS + 'd');
+  return scope + ' has:attachment' + (since ? ' after:' + since : ' newer_than:' + CONFIG.SCAN_DAYS + 'd');
 }
 
 /**
@@ -410,24 +422,22 @@ function setup() {
 /** Make sure the labels exist; returns { processed, errored }. */
 function ensureLabels_() {
   var out = {};
-  [CONFIG.SOURCE_LABEL, CONFIG.PROCESSED_LABEL, CONFIG.ERROR_LABEL, CONFIG.NO_PDF_LABEL].forEach(function (n) {
+  [CONFIG.SOURCE_LABEL, CONFIG.PROCESSED_LABEL, CONFIG.ERROR_LABEL].forEach(function (n) {
     if (!n) return;
     var l = GmailApp.getUserLabelByName(n) || GmailApp.createLabel(n);
     if (n === CONFIG.PROCESSED_LABEL) out.processed = l;
     if (n === CONFIG.ERROR_LABEL) out.errored = l;
-    if (n === CONFIG.NO_PDF_LABEL) out.noPdf = l;
   });
   return out;
 }
 
 /**
- * An email with no PDF to read: label it CONFIG.NO_PDF_LABEL and add a row to
- * the follow-up sheet, so someone can get the bill another way (e.g. download
- * it from myTNB) and record what they did.
+ * An email with no PDF to read: add a row to the follow-up sheet, so someone can
+ * get the bill another way (e.g. download it from myTNB) and record what they
+ * did. The thread itself is left unlabelled — WazzOCR took nothing from it.
  */
 function logNoPdf_(msg, reason) {
   var thread = msg.getThread();
-  thread.addLabel(ensureLabels_().noPdf);
   var account = (String(msg.getSubject() || '').match(/\d{6,}/) || [''])[0];
   var link = 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(Session.getEffectiveUser().getEmail())
            + '#all/' + thread.getId();

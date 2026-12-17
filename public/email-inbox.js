@@ -440,7 +440,10 @@
     try { s = await (await fetch('/api/me/email/settings')).json(); } catch { body.textContent = 'Could not load.'; return; }
     S.settings = s;
     const connected = Boolean(s.lastHeartbeatAt);
-    const outdated = connected && s.scriptVersion !== s.expectedScriptVersion;
+    // Only an OLDER script is out of date. A mailbox running a newer one than
+    // this server expects is ahead, not behind — flagging that sent a client
+    // chasing an update they already had. Versions sort as dates (2026-11-12b).
+    const outdated = connected && String(s.scriptVersion || "") < String(s.expectedScriptVersion || "");
     body.className = '';
     body.innerHTML = `
       <label class="switch-row">
@@ -458,16 +461,21 @@
       <p class="muted" style="font-size:.76rem;margin:.2rem 0 0">Kept here so your team has the login in one place. Stored encrypted; WazzOCR does not use it to read mail.</p>
       <div style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.3rem 0 .2rem">
         ${connected ? `<span class="badge success">connected</span><span class="muted" style="font-size:.8rem">Mailbox checked ${esc(ago(s.lastHeartbeatAt))}</span>` : `<span class="badge pending">waiting for the Gmail script</span>`}
-        ${outdated ? `<span class="badge failed" title="Running ${esc(s.scriptVersion || 'an old version')}, expected ${esc(s.expectedScriptVersion)}">script out of date</span>` : ''}
+        ${outdated ? `<span class="badge failed" title="Running ${esc(s.scriptVersion || 'an old version')}, expected ${esc(s.expectedScriptVersion)} — paste the new script over the project you already have">script out of date</span>` : ''}
       </div>
       ${connected ? usageHtml(s.scriptUsage) : ''}
       <div style="margin-top:.8rem;padding:.8rem .9rem;border:1px solid var(--line);border-radius:9px;background:#FAFBFE;font-size:.84rem">
-        <b>Connect the mailbox</b> (once, signed in to that Gmail):
+        ${outdated ? `<b>Update the script</b> (signed in to that Gmail):
+        <ol style="margin:.4rem 0 .6rem 1.1rem;padding:0;line-height:1.6">
+          <li>Download the script below — your address and key are already in it.</li>
+          <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → <b>the project you already have</b> → select all the code → paste over it → Save.</li>
+          <li>That is all: the trigger keeps running and <b>setup</b> does not need running again. Do not make a second project — two would read the mailbox twice.</li>
+        </ol>` : `<b>Connect the mailbox</b> (once, signed in to that Gmail):
         <ol style="margin:.4rem 0 .6rem 1.1rem;padding:0;line-height:1.6">
           <li>Download the script below — your address and key are already in it.</li>
           <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → New project → paste it → Save.</li>
           <li>Run <b>setup</b>, then <b>installTrigger</b>. The status above turns <i>connected</i> within a minute.</li>
-        </ol>
+        </ol>`}
         <a class="btn btn-ghost btn-sm" href="/api/me/email/script">⬇ Download Gmail script</a>
         <span class="muted" style="font-size:.76rem;display:block;margin-top:.4rem">The script contains your account's API key. Keep it private.</span>
       </div>
