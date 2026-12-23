@@ -3811,7 +3811,7 @@ async function callAiChat(userMessage, history = []) {
 
 // ── WhatsApp processing core (shared by /process-file and resolver) ─────────
 
-async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp' }) {
+async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp', origin = null }) {
   let connections = [];
   let xeroAvailable = false;
   try {
@@ -4032,7 +4032,11 @@ async function processBillForChat({ bill, attachment, chatId, source = 'whatsapp
       invoiceNo: bill.invoiceNo || null,
       billedTo: bill.billedTo || null,
       total: (bill.total != null ? bill.total : null),
-      currency: bill.currency || null
+      currency: bill.currency || null,
+      // Where the bill came from (email sender, subject, file, "bill 3 of 5"),
+      // so whoever answers can find the document to check it.
+      origin: Array.isArray(origin) && origin.length ? origin
+        : (attachment && attachment.originalName ? [`File: ${attachment.originalName}`] : null)
     });
     return {
       status: 'pending',
@@ -4696,6 +4700,7 @@ function formatLateOutcome(payload, typeLabel = 'file') {
 function formatPickerQuestion(item) {
   if (!item || !Array.isArray(item.candidates) || !item.candidates.length) return '';
   const lines = ['👉 *Which Xero organisation should this go to?*'];
+  if (Array.isArray(item.origin)) item.origin.forEach((l) => lines.push(`_${l}_`));
   const desc = [item.supplier, item.invoiceNo].filter(Boolean).join(' · ');
   if (desc) lines.push(`*${desc}*`);
   if (item.total != null && !Number.isNaN(Number(item.total))) {
@@ -4953,9 +4958,11 @@ app.post('/api/whatsapp/chat', async (req, res) => {
     if (openQuestion?.pendingBillId) {
       // Tack the next pending question onto a reply, so a batch keeps moving
       // without the user having to prompt it.
+      // A divider and a heading keep the answer to the LAST bill apart from
+      // the question about the NEXT one — run together they read as one bill.
       const withNext = (text, next) => {
         const q = next ? formatPickerQuestion(next) : '';
-        return q ? `${text}\n\n${q}` : text;
+        return q ? `${text}\n\n━━━━━━━━━━━━\n*Next bill*\n\n${q}` : text;
       };
       const lower = message.toLowerCase();
       if (['cancel all', 'cancelall', 'skip all', 'stop all'].includes(lower)) {
