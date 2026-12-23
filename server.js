@@ -2692,11 +2692,26 @@ function repairNumberLiterals(chunk) {
   });
 }
 
+// Where the model's JSON starts. Not simply the first '{' or '[': a model that
+// writes a sentence before its JSON can name a company with brackets in it —
+// "BORNEO OASIS WELLNESS [HG] in the…" (ticket WZ-CG8EMA) — and starting there
+// fails the whole bill. So take the first bracket that opens like JSON: '{'
+// followed by '"' or '}', '[' followed by '{', '[' or ']'. Falls back to the
+// first bracket of any kind, which is what this used to do.
+function jsonStart(text) {
+  const re = /[{[]/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const next = (text.slice(m.index + 1).match(/\S/) || [''])[0];
+    if (m[0] === '{' ? (next === '"' || next === '}') : (next === '{' || next === '[' || next === ']')) return m.index;
+  }
+  const o = text.indexOf('{'), a = text.indexOf('[');
+  return [o, a].filter((i) => i >= 0).sort((x, y) => x - y)[0] ?? -1;
+}
+
 function extractJsonText(raw) {
   const cleaned = String(raw || '').replace(/```json|```/gi, '').trim();
-  const objectStart = cleaned.indexOf('{');
-  const arrayStart = cleaned.indexOf('[');
-  const start = [objectStart, arrayStart].filter((idx) => idx >= 0).sort((a, b) => a - b)[0] ?? -1;
+  const start = jsonStart(cleaned);
   const end = cleaned[start] === '[' ? cleaned.lastIndexOf(']') : cleaned.lastIndexOf('}');
   if (start === -1 || end === -1 || end < start) {
     throw new Error('The model did not return valid JSON.');
@@ -2718,8 +2733,7 @@ function extractJsonText(raw) {
 // is simply "make it parseable" so a bill isn't lost to one stray character.
 function repairJson(raw) {
   let s = String(raw || '').replace(/```json|```/gi, '').trim();
-  const o = s.indexOf('{'), a = s.indexOf('[');
-  const start = [o, a].filter((i) => i >= 0).sort((x, y) => x - y)[0] ?? -1;
+  const start = jsonStart(s);
   if (start < 0) throw new Error('No JSON object/array found.');
   s = s.slice(start);
 
