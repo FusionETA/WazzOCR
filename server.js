@@ -5352,7 +5352,28 @@ app.post('/api/me/xero/sync-org-names', _xeroAuthMw.attachUser, _xeroAuthMw.requ
 
 // Resolve a pending/unmatched bill: pick a Xero org → create the draft under
 // this account's Xero. The full bill data was stored in `payload` when pending.
-app.post('/api/me/bills/:id/resolve', _xeroAuthMw.attachUser, _xeroAuthMw.requireAuth, async (req, res) => {
+// The PDF/image behind a pending bills row, so a bill resolved from the
+// dashboard reaches Xero with its document attached (WZ: Ayu Borneo, 2026-12-23
+// — "I chose the organisation, but the PDF didn't go into Xero"). The row keeps
+// only the bill JSON; the file lives with its pending-bills entry. Email rows
+// link to that entry exactly; otherwise match on supplier + invoice no + total.
+async function sourceFileForPendingRow(row) {
+  try {
+    const list = await loadPendingBills();
+    const link = await require('./db').getOne(
+      'SELECT pending_uuid FROM email_attachments WHERE bill_id = ? AND pending_uuid IS NOT NULL LIMIT 1', [row.id]);
+    const key = (b) => [b.supplier || '', b.invoiceNo || '', b.total != null ? Number(b.total) : ''].join('|');
+    const p = (link && list.find((x) => x.id === link.pending_uuid && x.attachedFile))
+      || list.find((x) => x.attachedFile && key(x.bill || {}) === key(row.payload || {}));
+    if (!p) return null;
+    return { buffer: await readUploadedFile(p.attachedFile.filename), mimetype: p.attachedFile.mime, originalname: p.attachedFile.originalName };
+  } catch (err) {
+    console.error('[resolve] could not load the bill document:', err.message);
+    return null;
+  }
+}
+
+app.post('/api/me/bills/:id/resolve',_xeroAuthMw.attachUser, _xeroAuthMw.requireAuth, async (req, res) => {
   try {
     const accountId = req.user.account_id;
     if (!accountId) return res.status(400).json({ error: 'Your login has no account.' });
@@ -5367,7 +5388,8 @@ app.post('/api/me/bills/:id/resolve', _xeroAuthMw.attachUser, _xeroAuthMw.requir
     const conn = conns.find((c) => c.xero_tenant_id === tenantId && c.status === 'active');
     if (!conn) return res.status(400).json({ error: 'That Xero organisation is not connected to your account.' });
 
-    const result = await xeroAccountCtx.run({ accountId }, () => createDraftBill({ bill: row.payload, tenantId }));
+    const sourceFile = await sourceFileForPendingRow(row);
+    const result = await xeroAccountCtx.run({ accountId }, () => createDraftBill({ bill: row.payload, sourceFile, tenantId }));
     await billsModel.markResolved(row.id, accountId, {
       xeroInvoiceId: result.invoiceId, xeroUrl: result.url, xeroConnectionId: conn.id, xeroTenantName: conn.tenant_name
     });
