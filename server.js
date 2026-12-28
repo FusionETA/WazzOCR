@@ -345,9 +345,13 @@ function normalizeDateString(value) {
   }
 
   // Fallback for textual dates like "30 Apr 2026" / "April 30, 2026".
+  // `new Date()` reads these as LOCAL midnight; on a UTC+8 server toISOString()
+  // then gives the previous day (Ayu Borneo, 2026-12-25: every Unifi bill dated
+  // a day early). Take the local calendar date instead.
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return undefined;
-  return parsed.toISOString().slice(0, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
 }
 
 function normalizeNumber(value, fallback = 0) {
