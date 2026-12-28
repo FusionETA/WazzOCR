@@ -2168,7 +2168,9 @@ async function createDraftBillInner({ bill, sourceFile, tenantId, accountId = nu
         DueDateString: normalizeDateString(bill.dueDate) || undefined,
         InvoiceNumber: bill.invoiceNo || undefined,
         CurrencyCode: currencyCode,
-        Reference: bill.notes || undefined,
+        // The bill's own number, not the AI's notes: notes made Xero's Reference
+        // column unreadable (Ayu Borneo, 2026-12-25).
+        Reference: bill.invoiceNo ? String(bill.invoiceNo).slice(0, 255) : undefined,
         LineAmountTypes: 'Exclusive',
         LineItems: lineItems
       }
