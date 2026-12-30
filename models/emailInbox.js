@@ -35,6 +35,15 @@ async function saveSettings(accountId, { enabled, gmailAddress, gmailPassword, n
   );
 }
 
+// One address (name@x.com) or domain (x.com) per line; empty = every sender.
+async function saveApprovedSenders(accountId, text) {
+  await db.execute(
+    `INSERT INTO email_settings (account_id, approved_senders) VALUES (?,?)
+     ON DUPLICATE KEY UPDATE approved_senders = VALUES(approved_senders)`,
+    [accountId, text || null]
+  );
+}
+
 async function heartbeat(accountId, version) {
   await db.execute(
     `INSERT INTO email_settings (account_id, script_version, last_heartbeat_at) VALUES (?,?,UTC_TIMESTAMP())
@@ -215,7 +224,7 @@ async function monthStats(accountId) {
 }
 
 module.exports = {
-  getSettings, saveSettings, heartbeat, recordRun, runUsage,
+  getSettings, saveSettings, saveApprovedSenders, heartbeat, recordRun, runUsage,
   upsertMessage, addIgnored, queueAttachment, addSiblingBill, getAttachment, getAttachmentForAccount, updateAttachment,
   unfinished, allPending, inbox, monthStats
 };

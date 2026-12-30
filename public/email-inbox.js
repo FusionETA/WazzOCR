@@ -486,6 +486,9 @@
       <label style="display:flex;gap:.55rem;align-items:center;margin-top:.8rem;font-size:.88rem;cursor:pointer">
         <input type="checkbox" id="emFailures" ${s.notifyFailures ? 'checked' : ''} style="width:16px;height:16px;padding:0;accent-color:var(--navy)">
         Also WhatsApp this number when an emailed bill fails</label>
+      <h3>Approved senders</h3>
+      <p class="muted" style="margin:-.2rem 0 .4rem">Only bills from these senders are read. Everything else, including staff forwards and replies from suppliers, stays in the mailbox untouched. One email address (billing@tnb.com.my) or domain (tnb.com.my) per line. Leave empty to read every sender. Mail sent from this mailbox is never read.</p>
+      <div class="field"><textarea id="emSenders" rows="6" placeholder="tnb.com.my&#10;noreply@unifi.com.my" style="width:100%;font-family:inherit">${esc(s.approvedSenders || '')}</textarea></div>
       <h3>Google Drive copy</h3>
       <label style="display:flex;gap:.55rem;align-items:flex-start;font-size:.88rem;cursor:pointer">
         <input type="checkbox" id="emDrive" ${s.driveArchive ? 'checked' : ''} style="width:16px;height:16px;padding:0;margin-top:2px;accent-color:var(--navy)">
@@ -513,7 +516,8 @@
           gmailPassword: pw.value,
           notifyPhone: document.getElementById('emPhone').value.trim(),
           notifyFailures: document.getElementById('emFailures').checked,
-          driveArchive: document.getElementById('emDrive').checked
+          driveArchive: document.getElementById('emDrive').checked,
+          approvedSenders: document.getElementById('emSenders').value
         }) });
         const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Save failed.');
         m.className = 'msg ok'; m.textContent = 'Saved.';

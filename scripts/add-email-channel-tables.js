@@ -142,6 +142,8 @@ async function addColumn(table, column, definition) {
   // What was left out of an email (pictures inside it, other file types) and why.
   await addColumn('email_messages', 'ignored_files', 'VARCHAR(1024) NULL AFTER skip_reason');
   await addColumn('email_messages', 'body_snippet', 'VARCHAR(2048) NULL AFTER ignored_files');
+  // Only these senders' attachments are read (one address or domain per line; empty = everyone).
+  await addColumn('email_settings', 'approved_senders', 'TEXT NULL AFTER drive_archive');
 
   console.log('Email channel tables ready: email_settings, email_messages, email_attachments, email_script_runs, drive_archive.');
   process.exit(0);
